@@ -1,0 +1,70 @@
+# Example configuration for llm-gateway.
+# Clients pick a tier by sending its name in the "model" field of the request.
+
+host: 127.0.0.1
+port: 8000
+default_tier: local
+
+cooldown:
+  base_s: 5      # first pause after a failed upstream
+  max_s: 300     # the pause doubles on each consecutive failure up to this value
+
+journal:
+  path: gateway-journal.jsonl   # one JSON line per request; omit to disable
+  include_prompts: false        # true also writes the request messages
+
+tiers:
+  local:
+    local: true                 # marks this tier as local (subject to GPU check, safe for secrets)
+    fallback: cloud             # used when every upstream of this tier fails
+    upstreams:
+      - name: llama-cpp
+        base_url: http://localhost:8080/v1   # llama.cpp server or Ollama (http://localhost:11434/v1)
+        model: local-model
+        timeout_s: 120
+  cloud:
+    upstreams:
+      - name: cloud-primary
+        base_url: https://api.example.com/v1  # any OpenAI-compatible provider
+        model: provider-model-name
+        api_key_env: CLOUD_API_KEY            # name of the environment variable with the key
+        timeout_s: 60
+        rpm: 30                               # requests per minute allowed through this upstream
+        rpd: 1000                             # requests per day
+
+routing:
+  enabled: true
+  default_tier: local
+  long_tier: cloud
+  long_chars: 4000
+  code_tier: cloud
+  reasoning_tier: cloud
+  prefixes:
+    "!local": local
+    "!cloud": cloud
+  estimator:
+    tier: local
+    timeout_s: 5
+    min_confidence: 0.6
+    max_input_chars: 4000
+    routes:
+      chat: local
+      summarize: local
+      code: cloud
+      reasoning: cloud
+
+gpu:
+  enabled: true
+  on_busy: reject               # reject (503 gpu_busy) or fallback
+  fallback_tier: cloud
+  cache_s: 5
+  timeout_s: 3
+  min_memory_mb: 500
+  allowed_processes:
+    - llama-server
+    - ollama
+
+secrets_filter:
+  enabled: true
+  on_match: reject              # reject (400 secret_detected) or local (redirect to local_tier)
+  local_tier: local
